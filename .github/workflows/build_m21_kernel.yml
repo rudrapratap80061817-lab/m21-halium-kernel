@@ -57,7 +57,11 @@ jobs:
             --disable LTO_CLANG \
             --disable THINLTO \
             --disable LTO_CLANG_THIN \
-            --disable LTO_CLANG_FULL
+            --disable LTO_CLANG_FULL \
+            --disable SCSC_LOGRING \
+            --disable SCSC_PRINTK \
+            --disable SCSC_DEBUG \
+            --disable SCSC_STATIC_RING
           make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             olddefconfig
