@@ -1,38 +1,58 @@
-name: Build M21 4.14.364 Halium Kernel
+name: Build M21 4.14.364 Halium GPU Kernel
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'patch_*.py'
+      - 'm21_current.config'
+      - '.github/workflows/build_m21_414364.yml'
+
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: m21-414364-ccache-${{ github.sha }}
+          restore-keys: |
+            m21-414364-ccache-
       - name: Install Toolchain (Clang 19) & Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential cpio flex libssl-dev libelf-dev python3-pip wget curl git lsb-release software-properties-common gnupg
+          sudo apt-get install -y bc bison build-essential ccache cpio flex libssl-dev libelf-dev python3-pip wget curl git lsb-release software-properties-common gnupg
           wget -q https://apt.llvm.org/llvm.sh && sudo bash llvm.sh 19
           pip3 install -q gdown
-      - name: Clone Official Exynos9611 4.14.364 Kernel
+          ccache -M 2G
+      - name: Clone & Patch Official Exynos9611 4.14.364 Kernel
         run: |
           git clone --depth=1 -b AOSP https://github.com/Exynos9611Development/android_kernel_samsung_universal9611.git kernel
           python3 patch_mali_ns.py
-      - name: Configure Halium + Docker + ZRAM + WireGuard
+      - name: Configure Halium + Desktop Linux + Docker + ZRAM + WireGuard
         run: |
           cd kernel
           mkdir -p out
           cp ../m21_current.config out/.config
           ./scripts/config --file out/.config \
             -e ANDROID_BINDERFS -e BRIDGE -e BRIDGE_NETFILTER -e VETH -e OVERLAY_FS \
+            -e SYSVIPC -e POSIX_MQUEUE -e NAMESPACES -e USER_NS -e CGROUPS \
+            -e DEVTMPFS -e DEVTMPFS_MOUNT -e VT -e FRAMEBUFFER_CONSOLE \
             -e CGROUP_PIDS -e CGROUP_DEVICE -e MEMCG -e BLK_CGROUP -e CFS_BANDWIDTH \
             -e NETFILTER_XT_MATCH_ADDRTYPE -e NETFILTER_XT_MATCH_CONNTRACK \
             -e IP_NF_NAT -e IP_NF_TARGET_MASQUERADE \
             -e ZRAM -e CRYPTO_LZ4 -e WIREGUARD -e UCLAMP_TASK -e UCLAMP_TASK_GROUP \
-            -d KSU -d KSU_SUSFS -d CONFIG_KSU -d CGROUP_NET_PRIO
-          make O=out ARCH=arm64 CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 olddefconfig
+            -d KSU -d KSU_SUSFS -d CONFIG_KSU -d CGROUP_NET_PRIO -d ANDROID_PARANOID_NETWORK
+          make O=out ARCH=arm64 CC="ccache clang-19" LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 olddefconfig
       - name: Compile 4.14.364 Kernel Image
         run: |
           cd kernel
-          make -j$(nproc) O=out ARCH=arm64 CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-error" Image
+          make -j$(nproc) O=out ARCH=arm64 CC="ccache clang-19" LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-error" Image
+          ccache -s
           ls -lh out/arch/arm64/boot/Image
       - name: Repack, AVB 2.0 Sign & Verify Boot Image
         run: |
@@ -46,13 +66,25 @@ jobs:
             --dtb unpacked/dtb \
             --header_version 2 --pagesize 2048 --os_version 12.0.0 --os_patch_level 2023-03 \
             --cmdline "console=tty0 androidboot.selinux=permissive loop.max_part=7" \
-            -o halium-boot-4.14.364.img
+            -o halium-boot-4.14.364-mali-gpu.img
           python3 avb/avbtool.py add_hash_footer \
-            --image halium-boot-4.14.364.img \
+            --image halium-boot-4.14.364-mali-gpu.img \
             --partition_size 61865984 --partition_name boot --algorithm NONE
-          python3 -c "import struct,os; f=open('halium-boot-4.14.364.img','rb'); b=f.read(4096); f.seek(-64,2); end=f.read(64); ksz,_,rsz,_,ssz,_,_,pg,hv=struct.unpack('<9I',b[8:44]); dtb=struct.unpack('<I',b[1648:1652])[0]; print(f'SIZE={os.path.getsize(\"halium-boot-4.14.364.img\")} HV={hv} PG={pg} KSZ={ksz} RSZ={rsz} DTB={dtb} AVB={b\"AVBf\" in end}')"
-      - name: Upload Verified Boot Image
+          sha256sum halium-boot-4.14.364-mali-gpu.img > halium-boot-4.14.364-mali-gpu.img.sha256
+          python3 -c "import struct,os; f=open('halium-boot-4.14.364-mali-gpu.img','rb'); b=f.read(4096); f.seek(-64,2); end=f.read(64); ksz,_,rsz,_,ssz,_,_,pg,hv=struct.unpack('<9I',b[8:44]); dtb=struct.unpack('<I',b[1648:1652])[0]; sz=os.path.getsize('halium-boot-4.14.364-mali-gpu.img'); avb=b'AVBf' in end; print(f'SIZE={sz} HV={hv} PG={pg} KSZ={ksz} RSZ={rsz} DTB={dtb} AVB={avb}'); assert sz==61865984 and avb"
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: halium-boot-4.14.364
-          path: halium-boot-4.14.364.img
+          name: halium-boot-4.14.364-mali-gpu
+          path: |
+            halium-boot-4.14.364-mali-gpu.img
+            halium-boot-4.14.364-mali-gpu.img.sha256
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v4.14.364-gpu-r${{ github.run_number }}" \
+            halium-boot-4.14.364-mali-gpu.img \
+            halium-boot-4.14.364-mali-gpu.img.sha256 \
+            --title "M21 4.14.364 Mali-GPU (Build #${{ github.run_number }})" \
+            --notes "AVB 2.0 verified 61,865,984-byte Halium boot image with mali_nsfix + Desktop Linux Kconfig."
