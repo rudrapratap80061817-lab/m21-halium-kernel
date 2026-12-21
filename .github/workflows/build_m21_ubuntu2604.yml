@@ -1,0 +1,122 @@
+name: Build M21 Ubuntu 26.04.1 LTS ARM64 (Custom OS)
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ubuntu2604:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM64 Chroot & Image Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support e2fsprogs xz-utils rsync curl
+          sudo update-binfmts --enable qemu-aarch64
+
+      - name: Download Official Ubuntu 26.04.1 LTS ARM64 Base
+        run: |
+          mkdir -p rootfs
+          curl -fL "https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz" -o ubuntu-base.tar.gz
+          sudo tar -xzf ubuntu-base.tar.gz -C rootfs
+
+      - name: Build Custom Ubuntu 26.04.1 LTS + XFCE4 + OpenRC (No Systemd)
+        run: |
+          sudo cp /usr/bin/qemu-aarch64-static rootfs/usr/bin/
+          sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
+          for m in dev dev/pts proc sys; do sudo mount --bind /$m rootfs/$m; done
+
+          sudo chroot rootfs /bin/bash -c '
+            export DEBIAN_FRONTEND=noninteractive
+            cat <<SRC > /etc/apt/sources.list.d/ubuntu.sources
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports
+          Suites: resolute resolute-updates resolute-security
+          Components: main restricted universe multiverse
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          SRC
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              sysvinit-core openrc udev kmod sudo iproute2 iptables \
+              network-manager openssh-server ca-certificates curl wget \
+              git tmux btop neovim locales dbus-x11 \
+              xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput \
+              xfce4 xfce4-terminal lightdm lightdm-gtk-greeter onboard \
+              pipewire pipewire-pulse wireplumber build-essential python3-pip
+
+            echo "m21-ubuntu2604" > /etc/hostname
+            cat <<H > /etc/hosts
+          127.0.0.1 localhost m21-ubuntu2604
+          ::1 localhost ip6-localhost ip6-loopback
+          H
+
+            useradd -m -s /bin/bash -G sudo,video,input,audio,netdev,plugdev rudra
+            echo "rudra:1234" | chpasswd
+            echo "root:1234" | chpasswd
+            echo "rudra ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/rudra
+            chmod 440 /etc/sudoers.d/rudra
+
+            mkdir -p /etc/lightdm/lightdm.conf.d
+            cat <<L > /etc/lightdm/lightdm.conf.d/50-autologin.conf
+          [Seat:*]
+          autologin-user=rudra
+          autologin-user-timeout=0
+          user-session=xfce
+          L
+
+            cat <<S > /etc/sysctl.d/99-m21-turbo.conf
+          vm.swappiness=100
+          vm.vfs_cache_pressure=50
+          vm.page-cluster=0
+          net.core.default_qdisc=fq_codel
+          net.ipv4.tcp_fastopen=3
+          S
+
+            cat <<Z > /usr/local/bin/m21-zram.sh
+          #!/bin/sh
+          modprobe zram 2>/dev/null || true
+          if [ -e /sys/block/zram0/comp_algorithm ]; then
+            echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+            echo 2684354560 > /sys/block/zram0/disksize
+            mkswap /dev/zram0 && swapon -p 100 /dev/zram0
+          fi
+          Z
+            chmod +x /usr/local/bin/m21-zram.sh
+
+            mkdir -p /etc/local.d
+            ln -sf /usr/local/bin/m21-zram.sh /etc/local.d/m21-zram.start
+
+            ls -la /sbin/init
+            apt-get clean
+            rm -rf /var/lib/apt/lists/*
+          '
+
+          for m in sys proc dev/pts dev; do sudo umount -lf rootfs/$m || true; done
+          sudo rm -f rootfs/usr/bin/qemu-aarch64-static
+
+      - name: Pack Ext4 RootFS Image & Compress
+        run: |
+          truncate -s 4G m21-ubuntu2604-rootfs.img
+          mkfs.ext4 -F -L m21-ubuntu2604 m21-ubuntu2604-rootfs.img
+          mkdir -p mnt
+          sudo mount -o loop m21-ubuntu2604-rootfs.img mnt
+          sudo rsync -aHAX --info=progress2 rootfs/ mnt/
+          sudo umount mnt
+          e2fsck -fy m21-ubuntu2604-rootfs.img || true
+          xz -T0 -6 m21-ubuntu2604-rootfs.img
+          sha256sum m21-ubuntu2604-rootfs.img.xz > m21-ubuntu2604-rootfs.img.xz.sha256
+          ls -lh m21-ubuntu2604-rootfs.img.xz
+
+      - name: Publish Ubuntu 26.04.1 LTS to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="m21-ubuntu2604-$(date +%Y%m%d-%H%M)"
+          gh release create "$TAG" \
+            m21-ubuntu2604-rootfs.img.xz \
+            m21-ubuntu2604-rootfs.img.xz.sha256 \
+            --title "M21 Custom Ubuntu 26.04.1 LTS (XFCE4 + OpenRC) - $TAG" \
+            --notes "Scratch-built Ubuntu 26.04.1 LTS (Resolute Raccoon) ARM64 + XFCE4 + OpenRC/SysVinit + 2.5GB LZ4 zRAM + OpenSSH for Samsung Galaxy M21 (SM-M215F) on 4.14.364-openela kernel. User: rudra / Pass: 1234."
