@@ -25,7 +25,7 @@ jobs:
             -e CGROUP_PIDS -e CGROUP_DEVICE -e MEMCG -e BLK_CGROUP -e CFS_BANDWIDTH \
             -e NETFILTER_XT_MATCH_ADDRTYPE -e NETFILTER_XT_MATCH_CONNTRACK \
             -e IP_NF_NAT -e IP_NF_TARGET_MASQUERADE \
-            -e ZRAM -e CRYPTO_LZ4 -e WIREGUARD \
+            -e ZRAM -e CRYPTO_LZ4 -e WIREGUARD -e UCLAMP_TASK -e UCLAMP_TASK_GROUP \
             -d KSU -d KSU_SUSFS -d CONFIG_KSU -d CGROUP_NET_PRIO
           make O=out ARCH=arm64 CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 olddefconfig
       - name: Compile 4.14.364 Kernel Image
