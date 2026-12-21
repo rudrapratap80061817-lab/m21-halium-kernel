@@ -31,7 +31,7 @@ jobs:
       - name: Compile 4.14.364 Kernel Image
         run: |
           cd kernel
-          make -j$(nproc) O=out ARCH=arm64 CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 Image
+          make -j$(nproc) O=out ARCH=arm64 CC=clang-19 LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-error" Image
           ls -lh out/arch/arm64/boot/Image
       - name: Repack, AVB 2.0 Sign & Verify Boot Image
         run: |
