@@ -28,6 +28,7 @@ jobs:
         run: |
           mkdir -p out
           cp ../m21_current.config out/.config
+          sed -i '/kernelsu/d' drivers/android/Kconfig drivers/android/Makefile || true
           ./scripts/config --file out/.config \
             --enable ANDROID_BINDERFS \
             --enable BRIDGE \
