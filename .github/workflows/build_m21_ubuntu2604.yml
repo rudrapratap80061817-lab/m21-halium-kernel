@@ -1,4 +1,4 @@
-name: Build M21 Ubuntu 26.04.1 LTS ARM64 (Custom OS)
+name: Build M21 Ubuntu 26.04.1 LTS ARM64 (LXQt 2.x + 4GB Turbo)
 on:
   workflow_dispatch:
 
@@ -23,7 +23,7 @@ jobs:
           curl -fL "https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz" -o ubuntu-base.tar.gz
           sudo tar -xzf ubuntu-base.tar.gz -C rootfs
 
-      - name: Build Custom Ubuntu 26.04.1 LTS + XFCE4 + OpenRC (No Systemd)
+      - name: Build Ubuntu 26.04.1 LTS + LXQt 2.x (Qt6) + OpenRC + 4GB Turbo
         run: |
           sudo cp /usr/bin/qemu-aarch64-static rootfs/usr/bin/
           sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
@@ -42,10 +42,13 @@ jobs:
             apt-get install -y --no-install-recommends \
               sysvinit-core openrc udev kmod sudo iproute2 iptables \
               network-manager openssh-server ca-certificates curl wget \
-              git tmux btop neovim locales dbus-x11 \
+              git tmux btop neovim ripgrep locales dbus-x11 earlyoom \
               xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput \
-              xfce4 xfce4-terminal lightdm lightdm-gtk-greeter onboard \
-              pipewire pipewire-pulse wireplumber build-essential python3-pip
+              lxqt-core openbox qterminal pcmanfm-qt lightdm lightdm-gtk-greeter \
+              onboard pipewire pipewire-pulse wireplumber build-essential python3-pip
+
+            apt-get install -y --no-install-recommends \
+              papirus-icon-theme fastfetch falkon nm-tray lxqt-powermanagement || true
 
             echo "m21-ubuntu2604" > /etc/hostname
             cat <<H > /etc/hosts
@@ -64,13 +67,15 @@ jobs:
           [Seat:*]
           autologin-user=rudra
           autologin-user-timeout=0
-          user-session=xfce
+          user-session=lxqt
           L
 
             cat <<S > /etc/sysctl.d/99-m21-turbo.conf
           vm.swappiness=100
           vm.vfs_cache_pressure=50
           vm.page-cluster=0
+          vm.dirty_background_ratio=5
+          vm.dirty_ratio=15
           net.core.default_qdisc=fq_codel
           net.ipv4.tcp_fastopen=3
           S
@@ -83,6 +88,7 @@ jobs:
             echo 2684354560 > /sys/block/zram0/disksize
             mkswap /dev/zram0 && swapon -p 100 /dev/zram0
           fi
+          earlyoom -r 60 -m 5 -s 5 >/dev/null 2>&1 &
           Z
             chmod +x /usr/local/bin/m21-zram.sh
 
@@ -110,13 +116,13 @@ jobs:
           sha256sum m21-ubuntu2604-rootfs.img.xz > m21-ubuntu2604-rootfs.img.xz.sha256
           ls -lh m21-ubuntu2604-rootfs.img.xz
 
-      - name: Publish Ubuntu 26.04.1 LTS to GitHub Release
+      - name: Publish Ubuntu 26.04.1 LTS (LXQt 2.x) to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="m21-ubuntu2604-$(date +%Y%m%d-%H%M)"
+          TAG="m21-ubuntu2604-lxqt-$(date +%Y%m%d-%H%M)"
           gh release create "$TAG" \
             m21-ubuntu2604-rootfs.img.xz \
             m21-ubuntu2604-rootfs.img.xz.sha256 \
-            --title "M21 Custom Ubuntu 26.04.1 LTS (XFCE4 + OpenRC) - $TAG" \
-            --notes "Scratch-built Ubuntu 26.04.1 LTS (Resolute Raccoon) ARM64 + XFCE4 + OpenRC/SysVinit + 2.5GB LZ4 zRAM + OpenSSH for Samsung Galaxy M21 (SM-M215F) on 4.14.364-openela kernel. User: rudra / Pass: 1234."
+            --title "M21 Custom Ubuntu 26.04.1 LTS (LXQt 2.x + 4GB Turbo) - $TAG" \
+            --notes "Scratch-built Ubuntu 26.04.1 LTS (Resolute Raccoon) ARM64 + LXQt 2.x (Qt6) + OpenRC + earlyoom + 2.5GB LZ4 zRAM + PipeWire + OpenSSH for Samsung Galaxy M21 (SM-M215F) on 4.14.364-openela kernel. User: rudra / Pass: 1234."
