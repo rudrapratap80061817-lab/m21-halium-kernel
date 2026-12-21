@@ -29,6 +29,7 @@ jobs:
           mkdir -p out
           cp ../m21_current.config out/.config
           sed -i '/kernelsu/d' drivers/android/Kconfig drivers/android/Makefile || true
+          sed -i '1i #include <linux/debugfs.h>' drivers/base/power/wakeup.c
           ./scripts/config --file out/.config \
             --enable ANDROID_BINDERFS \
             --enable BRIDGE \
@@ -67,7 +68,7 @@ jobs:
           make -j$(nproc) O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
             AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
             CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-Wno-error" Image
+            KCFLAGS="-Wno-error -Wno-int-conversion -Wno-implicit-function-declaration" Image
 
       - name: Repack into Working halium-boot.img
         run: |
