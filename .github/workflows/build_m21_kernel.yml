@@ -30,6 +30,8 @@ jobs:
           cp ../m21_current.config out/.config
           sed -i '/kernelsu/d' drivers/android/Kconfig drivers/android/Makefile || true
           sed -i '1i #include <linux/debugfs.h>' drivers/base/power/wakeup.c
+          printf 'int scsc_logring_register_mx_cb(void *a){return 0;}\nint scsc_logring_unregister_mx_cb(void *a){return 0;}\n' > drivers/misc/samsung/scsc/scsc_logring_stub.c
+          echo 'obj-y += scsc_logring_stub.o' >> drivers/misc/samsung/scsc/Makefile
           ./scripts/config --file out/.config \
             --enable ANDROID_BINDERFS \
             --enable BRIDGE \
