@@ -1,4 +1,4 @@
-name: Build M21 Ubuntu 26.04.1 LTS ARM64 (LXQt 2.x + 4GB Turbo)
+name: Build M21 Ubuntu 26.04.1 LTS ARM64 (Authentic Yaru UI + 4GB Turbo)
 on:
   workflow_dispatch:
 
@@ -23,7 +23,7 @@ jobs:
           curl -fL "https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz" -o ubuntu-base.tar.gz
           sudo tar -xzf ubuntu-base.tar.gz -C rootfs
 
-      - name: Build Ubuntu 26.04.1 LTS + LXQt 2.x (Qt6) + OpenRC + 4GB Turbo
+      - name: Build Authentic Ubuntu 26.04.1 LTS (Yaru UI + LXQt 2.x + OpenRC + 4GB Turbo)
         run: |
           sudo cp /usr/bin/qemu-aarch64-static rootfs/usr/bin/
           sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
@@ -48,7 +48,8 @@ jobs:
               onboard pipewire pipewire-pulse wireplumber build-essential python3-pip
 
             apt-get install -y --no-install-recommends \
-              papirus-icon-theme fastfetch falkon nm-tray lxqt-powermanagement || true
+              yaru-theme-gtk yaru-theme-icon fonts-ubuntu ubuntu-wallpapers \
+              fastfetch falkon nm-tray lxqt-powermanagement || true
 
             echo "m21-ubuntu2604" > /etc/hostname
             cat <<H > /etc/hosts
@@ -62,6 +63,15 @@ jobs:
             echo "rudra ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/rudra
             chmod 440 /etc/sudoers.d/rudra
 
+            mkdir -p /etc/X11/xorg.conf.d
+            cat <<X > /etc/X11/xorg.conf.d/10-m21-fbdev.conf
+          Section "Device"
+              Identifier "ExynosDECON"
+              Driver "fbdev"
+              Option "fbdev" "/dev/fb0"
+          EndSection
+          X
+
             mkdir -p /etc/lightdm/lightdm.conf.d
             cat <<L > /etc/lightdm/lightdm.conf.d/50-autologin.conf
           [Seat:*]
@@ -69,6 +79,40 @@ jobs:
           autologin-user-timeout=0
           user-session=lxqt
           L
+
+            mkdir -p /home/rudra/.config/lxqt /home/rudra/.config/gtk-3.0
+            cat <<U > /home/rudra/.config/lxqt/lxqt.conf
+          [General]
+          icon_theme=Yaru-dark
+          theme=dark
+          [Qt]
+          font="Ubuntu,11,-1,5,50,0,0,0,0,0"
+          U
+            cat <<G > /home/rudra/.config/gtk-3.0/settings.ini
+          [Settings]
+          gtk-theme-name=Yaru-dark
+          gtk-icon-theme-name=Yaru-dark
+          gtk-font-name=Ubuntu 11
+          gtk-application-prefer-dark-theme=1
+          G
+            cat <<P > /home/rudra/.config/lxqt/panel.conf
+          [General]
+          panels=top,dock
+
+          [top]
+          alignment=Center
+          position=Top
+          panelSize=28
+          plugins=mainmenu,spacer,clock,spacer,tray,statusnotifier,mount
+
+          [dock]
+          alignment=Center
+          position=Left
+          panelSize=44
+          iconSize=32
+          plugins=quicklaunch,taskbar
+          P
+            chown -R rudra:rudra /home/rudra
 
             cat <<S > /etc/sysctl.d/99-m21-turbo.conf
           vm.swappiness=100
@@ -88,14 +132,18 @@ jobs:
             echo 2684354560 > /sys/block/zram0/disksize
             mkswap /dev/zram0 && swapon -p 100 /dev/zram0
           fi
+          echo 512 > /sys/block/sda/queue/read_ahead_kb 2>/dev/null || true
           earlyoom -r 60 -m 5 -s 5 >/dev/null 2>&1 &
           Z
             chmod +x /usr/local/bin/m21-zram.sh
 
             mkdir -p /etc/local.d
             ln -sf /usr/local/bin/m21-zram.sh /etc/local.d/m21-zram.start
+            for svc in dbus ssh network-manager lightdm; do
+              update-rc.d "$svc" defaults 2>/dev/null || true
+            done
+            rc-update add local default 2>/dev/null || true
 
-            ls -la /sbin/init
             apt-get clean
             rm -rf /var/lib/apt/lists/*
           '
@@ -116,13 +164,13 @@ jobs:
           sha256sum m21-ubuntu2604-rootfs.img.xz > m21-ubuntu2604-rootfs.img.xz.sha256
           ls -lh m21-ubuntu2604-rootfs.img.xz
 
-      - name: Publish Ubuntu 26.04.1 LTS (LXQt 2.x) to GitHub Release
+      - name: Publish Ubuntu 26.04.1 LTS (Yaru UI) to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="m21-ubuntu2604-lxqt-$(date +%Y%m%d-%H%M)"
+          TAG="m21-ubuntu2604-yaru-$(date +%Y%m%d-%H%M)"
           gh release create "$TAG" \
             m21-ubuntu2604-rootfs.img.xz \
             m21-ubuntu2604-rootfs.img.xz.sha256 \
-            --title "M21 Custom Ubuntu 26.04.1 LTS (LXQt 2.x + 4GB Turbo) - $TAG" \
-            --notes "Scratch-built Ubuntu 26.04.1 LTS (Resolute Raccoon) ARM64 + LXQt 2.x (Qt6) + OpenRC + earlyoom + 2.5GB LZ4 zRAM + PipeWire + OpenSSH for Samsung Galaxy M21 (SM-M215F) on 4.14.364-openela kernel. User: rudra / Pass: 1234."
+            --title "M21 Custom Ubuntu 26.04.1 LTS (Yaru UI + 4GB Turbo) - $TAG" \
+            --notes "Scratch-built Ubuntu 26.04.1 LTS ARM64 + Authentic Yaru Dark UI + Ubuntu Top Bar & Left Dock + LXQt 2.x + OpenRC + earlyoom + 2.5GB LZ4 zRAM + M21 fbdev config. User: rudra / Pass: 1234."
