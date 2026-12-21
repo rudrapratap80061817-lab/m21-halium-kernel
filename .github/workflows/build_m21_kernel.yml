@@ -1,0 +1,89 @@
+name: Build M21 Custom Halium Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex libssl-dev libelf-dev \
+            clang lld llvm gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            cpio lz4 xz-utils python3 python3-pip git curl
+
+      - name: Clone Exynos 9611 Kernel Source
+        run: |
+          git clone --depth=1 https://github.com/Roynas-Android-Playground/kernel_samsung_universal9611.git kernel
+
+      - name: Configure Kernel (M21 Halium + Waydroid + Docker)
+        working-directory: kernel
+        run: |
+          mkdir -p out
+          cp ../m21_current.config out/.config
+          ./scripts/config --file out/.config \
+            --enable ANDROID_BINDERFS \
+            --enable BRIDGE \
+            --enable BRIDGE_NETFILTER \
+            --enable VETH \
+            --enable NETFILTER_XT_MATCH_ADDRTYPE \
+            --enable NETFILTER_XT_MATCH_CONNTRACK \
+            --enable IP_NF_NAT \
+            --enable NF_NAT_MASQUERADE_IPV4 \
+            --enable IP6_NF_NAT \
+            --enable NETFILTER_XT_TARGET_CHECKSUM \
+            --enable OVERLAY_FS \
+            --enable CGROUP_DEVICE \
+            --enable MEMCG \
+            --enable BLK_CGROUP \
+            --enable CFS_BANDWIDTH \
+            --enable CGROUP_PIDS \
+            --enable VXLAN \
+            --enable MACVLAN \
+            --enable IPVLAN \
+            --enable POSIX_MQUEUE \
+            --set-str LOCALVERSION "-m21-pro" \
+            --set-str SYSTEM_TRUSTED_KEYS "" \
+            --disable LOCALVERSION_AUTO \
+            --disable LTO_CLANG \
+            --disable THINLTO \
+            --disable LTO_CLANG_THIN \
+            --disable LTO_CLANG_FULL
+          make O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            olddefconfig
+
+      - name: Compile Kernel Image
+        working-directory: kernel
+        run: |
+          make -j$(nproc) O=out ARCH=arm64 CC=clang LD=ld.lld LLVM=1 LLVM_IAS=1 \
+            AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="-Wno-error" Image
+
+      - name: Repack into Working halium-boot.img
+        run: |
+          pip3 install --break-system-packages gdown
+          gdown 1GohVRIOh6QXTDlsbyeaRY1k4xWrMc4tq -O halium-boot-orig.img
+          git clone --depth=1 https://android.googlesource.com/platform/system/tools/mkbootimg.git mkbootimg_tools
+          mkdir -p unpacked
+          ARGS=$(python3 mkbootimg_tools/unpack_bootimg.py \
+            --boot_img halium-boot-orig.img --out unpacked --format=mkbootimg)
+          cp kernel/out/arch/arm64/boot/Image unpacked/kernel
+          eval python3 mkbootimg_tools/mkbootimg.py $ARGS -o halium-boot-custom.img
+          ls -lh halium-boot-custom.img kernel/out/arch/arm64/boot/Image
+
+      - name: Upload Ready halium-boot-custom.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: m21-custom-halium-boot
+          path: |
+            halium-boot-custom.img
+            kernel/out/arch/arm64/boot/Image
