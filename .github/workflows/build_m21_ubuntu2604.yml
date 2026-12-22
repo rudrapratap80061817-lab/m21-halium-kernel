@@ -1,4 +1,4 @@
-name: Build M21 Ubuntu 26.04.1 LTS ARM64 (Authentic Yaru UI + 4GB Turbo)
+name: Build M21 Ubuntu 26.04.1 LTS v2 (Boot-Fixed Sideload ZIP)
 on:
   workflow_dispatch:
 
@@ -11,10 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ARM64 Chroot & Image Tools
+      - name: Install ARM64 Chroot & Zip Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-user-static binfmt-support e2fsprogs xz-utils rsync curl
+          sudo apt-get install -y qemu-user-static binfmt-support e2fsprogs zip rsync curl
           sudo update-binfmts --enable qemu-aarch64
 
       - name: Download Official Ubuntu 26.04.1 LTS ARM64 Base
@@ -23,7 +23,7 @@ jobs:
           curl -fL "https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz" -o ubuntu-base.tar.gz
           sudo tar -xzf ubuntu-base.tar.gz -C rootfs
 
-      - name: Build Authentic Ubuntu 26.04.1 LTS (Yaru UI + LXQt 2.x + OpenRC + 4GB Turbo)
+      - name: Build Ubuntu 26.04.1 LTS (Yaru UI + DECON 60Hz + Custom Init + 4GB Turbo)
         run: |
           sudo cp /usr/bin/qemu-aarch64-static rootfs/usr/bin/
           sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
@@ -40,11 +40,10 @@ jobs:
           SRC
             apt-get update
             apt-get install -y --no-install-recommends \
-              sysvinit-core openrc udev kmod sudo iproute2 iptables \
-              network-manager openssh-server ca-certificates curl wget \
-              git tmux btop neovim ripgrep locales dbus-x11 earlyoom \
-              xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput \
-              lxqt-core openbox qterminal pcmanfm-qt lightdm lightdm-gtk-greeter \
+              udev kmod sudo iproute2 iptables network-manager openssh-server \
+              ca-certificates curl wget git tmux btop neovim ripgrep locales \
+              dbus-x11 earlyoom xserver-xorg-core xserver-xorg-video-fbdev \
+              xserver-xorg-input-libinput lxqt-core openbox qterminal pcmanfm-qt \
               onboard pipewire pipewire-pulse wireplumber build-essential python3-pip
 
             apt-get install -y --no-install-recommends \
@@ -71,14 +70,6 @@ jobs:
               Option "fbdev" "/dev/fb0"
           EndSection
           X
-
-            mkdir -p /etc/lightdm/lightdm.conf.d
-            cat <<L > /etc/lightdm/lightdm.conf.d/50-autologin.conf
-          [Seat:*]
-          autologin-user=rudra
-          autologin-user-timeout=0
-          user-session=lxqt
-          L
 
             mkdir -p /home/rudra/.config/lxqt /home/rudra/.config/gtk-3.0
             cat <<U > /home/rudra/.config/lxqt/lxqt.conf
@@ -124,6 +115,28 @@ jobs:
           net.ipv4.tcp_fastopen=3
           S
 
+            cat <<FB > /tmp/m21-fb-refresher.c
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <sys/ioctl.h>
+          #include <linux/fb.h>
+          int main(void) {
+              int fd = open("/dev/fb0", O_RDWR);
+              if (fd < 0) return 1;
+              struct fb_var_screeninfo vinfo;
+              while (1) {
+                  if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0) {
+                      vinfo.activate |= FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+                      ioctl(fd, FBIOPAN_DISPLAY, &vinfo);
+                  }
+                  usleep(16666);
+              }
+              return 0;
+          }
+          FB
+            gcc -O2 /tmp/m21-fb-refresher.c -o /usr/local/bin/m21-fb-refresher
+            rm -f /tmp/m21-fb-refresher.c
+
             cat <<Z > /usr/local/bin/m21-zram.sh
           #!/bin/sh
           modprobe zram 2>/dev/null || true
@@ -137,12 +150,34 @@ jobs:
           Z
             chmod +x /usr/local/bin/m21-zram.sh
 
-            mkdir -p /etc/local.d
-            ln -sf /usr/local/bin/m21-zram.sh /etc/local.d/m21-zram.start
-            for svc in dbus ssh network-manager lightdm; do
-              update-rc.d "$svc" defaults 2>/dev/null || true
-            done
-            rc-update add local default 2>/dev/null || true
+            rm -f /sbin/init
+            cat <<INIT > /sbin/init
+          #!/bin/sh
+          mount -o remount,rw / 2>/dev/null || true
+          mkdir -p /proc /sys /dev /dev/pts /run /tmp /var/log
+          mount -t proc proc /proc 2>/dev/null || true
+          mount -t sysfs sysfs /sys 2>/dev/null || true
+          mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+          mount -t devpts devpts /dev/pts 2>/dev/null || true
+          mount -t tmpfs tmpfs /run 2>/dev/null || true
+          mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+          chmod 1777 /tmp
+          exec > /var/log/m21-boot.log 2>&1
+          echo "=== M21 Ubuntu 26.04.1 LTS v2 Started ==="
+          hostname m21-ubuntu2604
+          sysctl --system 2>/dev/null || true
+          /usr/local/bin/m21-zram.sh &
+          mkdir -p /run/dbus /run/sshd
+          dbus-daemon --system --fork 2>/dev/null || true
+          /usr/sbin/sshd 2>/dev/null || true
+          /usr/sbin/NetworkManager 2>/dev/null || true
+          /usr/local/bin/m21-fb-refresher &
+          /usr/lib/xorg/Xorg :0 vt1 -nolisten tcp -noreset &
+          sleep 3
+          su - rudra -c "export DISPLAY=:0; dbus-run-session startlxqt" &
+          while true; do sleep 60; done
+          INIT
+            chmod 755 /sbin/init
 
             apt-get clean
             rm -rf /var/lib/apt/lists/*
@@ -151,26 +186,57 @@ jobs:
           for m in sys proc dev/pts dev; do sudo umount -lf rootfs/$m || true; done
           sudo rm -f rootfs/usr/bin/qemu-aarch64-static
 
-      - name: Pack Ext4 RootFS Image & Compress
-        run: |
-          truncate -s 4G m21-ubuntu2604-rootfs.img
-          mkfs.ext4 -F -L m21-ubuntu2604 m21-ubuntu2604-rootfs.img
-          mkdir -p mnt
-          sudo mount -o loop m21-ubuntu2604-rootfs.img mnt
-          sudo rsync -aHAX --info=progress2 rootfs/ mnt/
-          sudo umount mnt
-          e2fsck -fy m21-ubuntu2604-rootfs.img || true
-          xz -T0 -6 m21-ubuntu2604-rootfs.img
-          sha256sum m21-ubuntu2604-rootfs.img.xz > m21-ubuntu2604-rootfs.img.xz.sha256
-          ls -lh m21-ubuntu2604-rootfs.img.xz
+          sudo mkdir -p rootfs/var/lib/lxc/android
+          sudo truncate -s 4M rootfs/var/lib/lxc/android/android-rootfs.img
+          sudo mkfs.ext4 -F rootfs/var/lib/lxc/android/android-rootfs.img
 
-      - name: Publish Ubuntu 26.04.1 LTS (Yaru UI) to GitHub Release
+      - name: Pack Ready-to-Flash OrangeFox Sideload ZIP
+        run: |
+          truncate -s 4G rootfs.img
+          mkfs.ext4 -F -L m21-ubuntu2604 rootfs.img
+          mkdir -p mnt zip_pkg/META-INF/com/google/android
+          sudo mount -o loop rootfs.img mnt
+          sudo rsync -aHAX rootfs/ mnt/
+          sudo umount mnt
+          e2fsck -fy rootfs.img || true
+
+          cat << 'UPD' > zip_pkg/META-INF/com/google/android/update-binary
+          #!/sbin/sh
+          OUTFD=$2
+          ZIPFILE=$3
+          ui_print() { echo -e "ui_print $1\nui_print" >> /proc/self/fd/$OUTFD; }
+          ui_print "========================================="
+          ui_print " M21 Ubuntu 26.04.1 LTS v2 (Boot-Fixed)  "
+          ui_print "========================================="
+          mount /data 2>/dev/null || true
+          rm -f /data/rootfs.img /data/android-rootfs.img
+          ui_print "- Extracting rootfs.img to /data/..."
+          unzip -o "$ZIPFILE" rootfs.img -d /data/
+          ui_print "- Creating Halium android-rootfs symlink..."
+          ln -s /halium-system/var/lib/lxc/android/android-rootfs.img /data/android-rootfs.img || true
+          ui_print "- Expanding rootfs to 48G..."
+          e2fsck -fy /data/rootfs.img || true
+          resize2fs /data/rootfs.img 48G || true
+          sync
+          ui_print "- DONE! Reboot to System."
+          exit 0
+          UPD
+          echo "#Dummy" > zip_pkg/META-INF/com/google/android/updater-script
+          chmod +x zip_pkg/META-INF/com/google/android/update-binary
+          mv rootfs.img zip_pkg/rootfs.img
+          cd zip_pkg
+          zip -1 -r ../M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip META-INF rootfs.img
+          cd ..
+          sha256sum M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip > M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip.sha256
+          ls -lh M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip
+
+      - name: Publish Ready-to-Flash Sideload ZIP to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="m21-ubuntu2604-yaru-$(date +%Y%m%d-%H%M)"
+          TAG="m21-ubuntu2604-v2-$(date +%Y%m%d-%H%M)"
           gh release create "$TAG" \
-            m21-ubuntu2604-rootfs.img.xz \
-            m21-ubuntu2604-rootfs.img.xz.sha256 \
-            --title "M21 Custom Ubuntu 26.04.1 LTS (Yaru UI + 4GB Turbo) - $TAG" \
-            --notes "Scratch-built Ubuntu 26.04.1 LTS ARM64 + Authentic Yaru Dark UI + Ubuntu Top Bar & Left Dock + LXQt 2.x + OpenRC + earlyoom + 2.5GB LZ4 zRAM + M21 fbdev config. User: rudra / Pass: 1234."
+            M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip \
+            M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip.sha256 \
+            --title "M21 Ubuntu 26.04.1 LTS v2 (Boot-Fixed Sideload ZIP) - $TAG" \
+            --notes "Boot-fixed Ubuntu 26.04.1 LTS ARM64 with Halium android-rootfs symlink, 60Hz Exynos DECON fb-refresher, custom non-systemd /sbin/init, Yaru Dark UI, LXQt 2.x, 2.5GB LZ4 zRAM, and earlyoom. User: rudra / Pass: 1234."
