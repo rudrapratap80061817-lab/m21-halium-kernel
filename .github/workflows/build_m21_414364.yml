@@ -1,9 +1,10 @@
-name: Build M21 4.14.364 Halium GPU Kernel
+name: Build M21 4.14.364 Mali-GPU + DECON 60Hz Turbo Kernel
 on:
   workflow_dispatch:
   push:
     paths:
       - 'patch_*.py'
+      - 'decon_fix.patch'
       - 'm21_current.config'
       - '.github/workflows/build_m21_414364.yml'
 
@@ -25,15 +26,22 @@ jobs:
       - name: Install Toolchain (Clang 19) & Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache cpio flex libssl-dev libelf-dev python3-pip wget curl git lsb-release software-properties-common gnupg
+          sudo apt-get install -y bc bison build-essential ccache cpio flex libssl-dev libelf-dev patch python3-pip wget curl git lsb-release software-properties-common gnupg
           wget -q https://apt.llvm.org/llvm.sh && sudo bash llvm.sh 19
           pip3 install -q gdown
           ccache -M 2G
-      - name: Clone & Patch Official Exynos9611 4.14.364 Kernel
+      - name: Clone & Patch Exynos9611 4.14.364 (Mali-G72 + DECON 60Hz)
         run: |
           git clone --depth=1 -b AOSP https://github.com/Exynos9611Development/android_kernel_samsung_universal9611.git kernel
           python3 patch_mali_ns.py
-      - name: Configure Halium + Desktop Linux + Docker + ZRAM + WireGuard
+          cd kernel
+          if ! patch -p1 --fuzz=3 --forward < ../decon_fix.patch; then
+            echo "=== PATCH REJECT DETAILS ==="
+            find drivers/video/fbdev/exynos/dpu20 -name "*.rej" -exec head -n 60 {} +
+            exit 1
+          fi
+          echo "=== DECON 60Hz PATCH APPLIED CLEANLY ==="
+      - name: Configure Halium + Desktop Turbo + ZRAM LZ4 + BBR + BT/USB
         run: |
           cd kernel
           mkdir -p out
@@ -45,10 +53,13 @@ jobs:
             -e CGROUP_PIDS -e CGROUP_DEVICE -e MEMCG -e BLK_CGROUP -e CFS_BANDWIDTH \
             -e NETFILTER_XT_MATCH_ADDRTYPE -e NETFILTER_XT_MATCH_CONNTRACK \
             -e IP_NF_NAT -e IP_NF_TARGET_MASQUERADE \
-            -e ZRAM -e CRYPTO_LZ4 -e WIREGUARD -e UCLAMP_TASK -e UCLAMP_TASK_GROUP \
+            -e ZRAM -e ZRAM_WRITEBACK -e CRYPTO_LZ4 -e LZ4_COMPRESS -e LZ4_DECOMPRESS \
+            -e TCP_CONG_BBR -e DEFAULT_BBR -e NET_SCH_FQ -e PREEMPT \
+            -e WIREGUARD -e UCLAMP_TASK -e UCLAMP_TASK_GROUP \
+            -e INPUT_UINPUT -e HID_GENERIC -e USB_HID -e BT_RFCOMM -e BT_BNEP -e BT_HIDP \
             -d KSU -d KSU_SUSFS -d CONFIG_KSU -d CGROUP_NET_PRIO -d ANDROID_PARANOID_NETWORK
           make O=out ARCH=arm64 CC="ccache clang-19" LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 olddefconfig
-      - name: Compile 4.14.364 Kernel Image
+      - name: Compile 4.14.364 Beast Kernel Image
         run: |
           cd kernel
           make -j$(nproc) O=out ARCH=arm64 CC="ccache clang-19" LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 KCFLAGS="-Wno-error" Image
@@ -66,25 +77,25 @@ jobs:
             --dtb unpacked/dtb \
             --header_version 2 --pagesize 2048 --os_version 12.0.0 --os_patch_level 2023-03 \
             --cmdline "console=tty0 androidboot.selinux=permissive loop.max_part=7" \
-            -o halium-boot-4.14.364-mali-gpu.img
+            -o halium-boot-4.14.364-mali-decon-turbo.img
           python3 avb/avbtool.py add_hash_footer \
-            --image halium-boot-4.14.364-mali-gpu.img \
+            --image halium-boot-4.14.364-mali-decon-turbo.img \
             --partition_size 61865984 --partition_name boot --algorithm NONE
-          sha256sum halium-boot-4.14.364-mali-gpu.img > halium-boot-4.14.364-mali-gpu.img.sha256
-          python3 -c "import struct,os; f=open('halium-boot-4.14.364-mali-gpu.img','rb'); b=f.read(4096); f.seek(-64,2); end=f.read(64); ksz,_,rsz,_,ssz,_,_,pg,hv=struct.unpack('<9I',b[8:44]); dtb=struct.unpack('<I',b[1648:1652])[0]; sz=os.path.getsize('halium-boot-4.14.364-mali-gpu.img'); avb=b'AVBf' in end; print(f'SIZE={sz} HV={hv} PG={pg} KSZ={ksz} RSZ={rsz} DTB={dtb} AVB={avb}'); assert sz==61865984 and avb"
+          sha256sum halium-boot-4.14.364-mali-decon-turbo.img > halium-boot-4.14.364-mali-decon-turbo.img.sha256
+          python3 -c "import struct,os; f=open('halium-boot-4.14.364-mali-decon-turbo.img','rb'); b=f.read(4096); f.seek(-64,2); end=f.read(64); ksz,_,rsz,_,ssz,_,_,pg,hv=struct.unpack('<9I',b[8:44]); dtb=struct.unpack('<I',b[1648:1652])[0]; sz=os.path.getsize('halium-boot-4.14.364-mali-decon-turbo.img'); avb=b'AVBf' in end; print(f'SIZE={sz} HV={hv} PG={pg} KSZ={ksz} RSZ={rsz} DTB={dtb} AVB={avb}'); assert sz==61865984 and avb"
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: halium-boot-4.14.364-mali-gpu
+          name: halium-boot-4.14.364-mali-decon-turbo
           path: |
-            halium-boot-4.14.364-mali-gpu.img
-            halium-boot-4.14.364-mali-gpu.img.sha256
+            halium-boot-4.14.364-mali-decon-turbo.img
+            halium-boot-4.14.364-mali-decon-turbo.img.sha256
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v4.14.364-gpu-r${{ github.run_number }}" \
-            halium-boot-4.14.364-mali-gpu.img \
-            halium-boot-4.14.364-mali-gpu.img.sha256 \
-            --title "M21 4.14.364 Mali-GPU (Build #${{ github.run_number }})" \
-            --notes "AVB 2.0 verified 61,865,984-byte Halium boot image with mali_nsfix + Desktop Linux Kconfig."
+          gh release create "v4.14.364-decon-turbo-r${{ github.run_number }}" \
+            halium-boot-4.14.364-mali-decon-turbo.img \
+            halium-boot-4.14.364-mali-decon-turbo.img.sha256 \
+            --title "M21 4.14.364 Mali-GPU + DECON 60Hz Turbo (Build #${{ github.run_number }})" \
+            --notes "AVB 2.0 verified 61,865,984-byte Halium boot image with Exynos 9611 DECON 60Hz Linux fbdev patch + Mali-G72 nsfix + BBR/LZ4/PREEMPT Turbo Kconfig."
