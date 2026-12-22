@@ -146,7 +146,11 @@ jobs:
       - name: Build Ubuntu 24.04.5 LTS Master RootFS (Native systemd 255 + Yaru UI + Full Acceleration)
         run: |
           sudo cp /usr/bin/qemu-aarch64-static rootfs/usr/bin/
-          sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
+          sudo rm -f rootfs/etc/resolv.conf
+          printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" | sudo tee rootfs/etc/resolv.conf >/dev/null
+          printf "Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates noble-security\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n" | sudo tee rootfs/etc/apt/sources.list.d/ubuntu.sources >/dev/null
+          printf '#!/bin/sh\nexit 101\n' | sudo tee rootfs/usr/sbin/policy-rc.d >/dev/null
+          sudo chmod 755 rootfs/usr/sbin/policy-rc.d
           sudo mkdir -p rootfs/usr/local/bin rootfs/usr/share/m21 rootfs/etc/X11/xorg.conf.d \
             rootfs/etc/udev/rules.d rootfs/etc/NetworkManager/conf.d rootfs/etc/systemd/system.conf.d \
             rootfs/var/lib/lxc/android rootfs/vendor
@@ -205,7 +209,7 @@ jobs:
             systemctl enable NetworkManager.service ssh.service lightdm.service earlyoom.service || true
 
             apt-get clean
-            rm -rf /var/lib/apt/lists/*
+            rm -rf /var/lib/apt/lists/* /usr/sbin/policy-rc.d
           '
 
           # Fast systemd timeouts (Zero boot hang guarantee)
