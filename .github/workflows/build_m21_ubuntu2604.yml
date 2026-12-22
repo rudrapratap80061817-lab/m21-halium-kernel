@@ -1,4 +1,4 @@
-name: Build M21 Ubuntu 26.04.1 LTS v2 (Boot-Fixed Sideload ZIP)
+name: Build M21 Ubuntu 26.04.1 LTS v3 (Full Audit-Gated Master Build)
 on:
   workflow_dispatch:
 
@@ -6,30 +6,33 @@ permissions:
   contents: write
 
 jobs:
-  build-ubuntu2604:
+  build-ubuntu2604-v3:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ARM64 Chroot & Zip Tools
+      - name: Install ARM64 Chroot & Verification Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-user-static binfmt-support e2fsprogs zip rsync curl
+          sudo apt-get install -y qemu-user-static binfmt-support e2fsprogs zip unzip rsync curl file
           sudo update-binfmts --enable qemu-aarch64
 
-      - name: Download Official Ubuntu 26.04.1 LTS ARM64 Base
+      - name: Download & Verify Official Ubuntu 26.04.1 LTS ARM64 Base
         run: |
           mkdir -p rootfs
           curl -fL "https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/ubuntu-base-26.04.1-base-arm64.tar.gz" -o ubuntu-base.tar.gz
+          curl -fL "https://cdimage.ubuntu.com/ubuntu-base/releases/resolute/release/SHA256SUMS" -o SHA256SUMS
+          grep "ubuntu-base-26.04.1-base-arm64.tar.gz" SHA256SUMS | awk '{print $1 "  ubuntu-base.tar.gz"}' | sha256sum -c -
           sudo tar -xzf ubuntu-base.tar.gz -C rootfs
 
-      - name: Build Ubuntu 26.04.1 LTS (Yaru UI + DECON 60Hz + Custom Init + 4GB Turbo)
+      - name: Build & Harden Ubuntu 26.04.1 LTS (Touch + WiFi + DECON 60Hz + Yaru UI + 4GB Turbo)
         run: |
           sudo cp /usr/bin/qemu-aarch64-static rootfs/usr/bin/
           sudo cp /etc/resolv.conf rootfs/etc/resolv.conf
           for m in dev dev/pts proc sys; do sudo mount --bind /$m rootfs/$m; done
 
           sudo chroot rootfs /bin/bash -c '
+            set -e
             export DEBIAN_FRONTEND=noninteractive
             cat <<SRC > /etc/apt/sources.list.d/ubuntu.sources
           Types: deb
@@ -39,8 +42,9 @@ jobs:
           Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
           SRC
             apt-get update
+            apt-get upgrade -y
             apt-get install -y --no-install-recommends \
-              udev kmod sudo iproute2 iptables network-manager openssh-server \
+              udev kmod sudo iproute2 iptables ufw network-manager openssh-server \
               ca-certificates curl wget git tmux btop neovim ripgrep locales \
               dbus-x11 earlyoom xserver-xorg-core xserver-xorg-video-fbdev \
               xserver-xorg-input-libinput lxqt-core openbox qterminal pcmanfm-qt \
@@ -62,6 +66,21 @@ jobs:
             echo "rudra ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/rudra
             chmod 440 /etc/sudoers.d/rudra
 
+            mkdir -p /etc/ssh/sshd_config.d
+            cat <<SSH > /etc/ssh/sshd_config.d/99-m21-security.conf
+          PermitRootLogin no
+          PasswordAuthentication yes
+          SSH
+            ssh-keygen -A
+
+            mkdir -p /etc/NetworkManager
+            cat <<NM > /etc/NetworkManager/NetworkManager.conf
+          [main]
+          plugins=ifupdown,keyfile
+          [ifupdown]
+          managed=true
+          NM
+
             mkdir -p /etc/X11/xorg.conf.d
             cat <<X > /etc/X11/xorg.conf.d/10-m21-fbdev.conf
           Section "Device"
@@ -71,7 +90,7 @@ jobs:
           EndSection
           X
 
-            mkdir -p /home/rudra/.config/lxqt /home/rudra/.config/gtk-3.0
+            mkdir -p /home/rudra/.config/lxqt /home/rudra/.config/gtk-3.0 /home/rudra/.config/autostart
             cat <<U > /home/rudra/.config/lxqt/lxqt.conf
           [General]
           icon_theme=Yaru-dark
@@ -89,13 +108,11 @@ jobs:
             cat <<P > /home/rudra/.config/lxqt/panel.conf
           [General]
           panels=top,dock
-
           [top]
           alignment=Center
           position=Top
           panelSize=28
           plugins=mainmenu,spacer,clock,spacer,tray,statusnotifier,mount
-
           [dock]
           alignment=Center
           position=Left
@@ -103,6 +120,13 @@ jobs:
           iconSize=32
           plugins=quicklaunch,taskbar
           P
+            cat <<KB > /home/rudra/.config/autostart/onboard.desktop
+          [Desktop Entry]
+          Type=Application
+          Name=Onboard
+          Exec=onboard
+          X-GNOME-Autostart-enabled=true
+          KB
             chown -R rudra:rudra /home/rudra
 
             cat <<S > /etc/sysctl.d/99-m21-turbo.conf
@@ -154,7 +178,7 @@ jobs:
             cat <<INIT > /sbin/init
           #!/bin/sh
           mount -o remount,rw / 2>/dev/null || true
-          mkdir -p /proc /sys /dev /dev/pts /run /tmp /var/log
+          mkdir -p /proc /sys /dev /dev/pts /run /tmp /var/log /vendor /lib/firmware
           mount -t proc proc /proc 2>/dev/null || true
           mount -t sysfs sysfs /sys 2>/dev/null || true
           mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
@@ -163,12 +187,20 @@ jobs:
           mount -t tmpfs tmpfs /tmp 2>/dev/null || true
           chmod 1777 /tmp
           exec > /var/log/m21-boot.log 2>&1
-          echo "=== M21 Ubuntu 26.04.1 LTS v2 Started ==="
+          echo "=== M21 Ubuntu 26.04.1 LTS v3 Master Init ==="
           hostname m21-ubuntu2604
           sysctl --system 2>/dev/null || true
+          mount -o ro /dev/block/by-name/vendor /vendor 2>/dev/null || true
+          for d in /vendor/firmware /vendor/etc/wifi /android/vendor/firmware /android/vendor/etc/wifi; do
+            [ -d "$d" ] && cp -sn "$d"/* /lib/firmware/ 2>/dev/null || true
+          done
+          /lib/systemd/systemd-udevd --daemon 2>/dev/null || /usr/lib/systemd/systemd-udevd --daemon 2>/dev/null || true
+          udevadm trigger --action=add 2>/dev/null || true
+          udevadm settle --timeout=5 2>/dev/null || true
           /usr/local/bin/m21-zram.sh &
           mkdir -p /run/dbus /run/sshd
           dbus-daemon --system --fork 2>/dev/null || true
+          [ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A
           /usr/sbin/sshd 2>/dev/null || true
           /usr/sbin/NetworkManager 2>/dev/null || true
           /usr/local/bin/m21-fb-refresher &
@@ -190,7 +222,30 @@ jobs:
           sudo truncate -s 4M rootfs/var/lib/lxc/android/android-rootfs.img
           sudo mkfs.ext4 -F rootfs/var/lib/lxc/android/android-rootfs.img
 
-      - name: Pack Ready-to-Flash OrangeFox Sideload ZIP
+      - name: 6-Point Automated Security & Boot Audit Gate
+        run: |
+          echo "=== AUDIT 1: Custom /sbin/init (NOT systemd) ==="
+          test ! -L rootfs/sbin/init
+          test -x rootfs/sbin/init
+          grep -q "systemd-udevd" rootfs/sbin/init
+          grep -q "m21-fb-refresher" rootfs/sbin/init
+
+          echo "=== AUDIT 2: ARM64 ELF Binary Verification ==="
+          file rootfs/usr/local/bin/m21-fb-refresher | grep -q "ARM aarch64"
+
+          echo "=== AUDIT 3: Core Desktop, Touch, Net, Security Binaries ==="
+          for b in usr/lib/xorg/Xorg usr/bin/startlxqt usr/sbin/sshd usr/sbin/NetworkManager usr/bin/earlyoom usr/bin/onboard; do
+            test -x "rootfs/$b" || { echo "MISSING BINARY: $b"; exit 1; }
+          done
+
+          echo "=== AUDIT 4: Halium android-rootfs.img ==="
+          test -f rootfs/var/lib/lxc/android/android-rootfs.img
+
+          echo "=== AUDIT 5: SSH Security Hardening ==="
+          grep -q "PermitRootLogin no" rootfs/etc/ssh/sshd_config.d/99-m21-security.conf
+          echo "ALL ROOTFS AUDITS PASSED!"
+
+      - name: Pack & Verify Ready-to-Flash Sideload ZIP
         run: |
           truncate -s 4G rootfs.img
           mkfs.ext4 -F -L m21-ubuntu2604 rootfs.img
@@ -199,24 +254,29 @@ jobs:
           sudo rsync -aHAX rootfs/ mnt/
           sudo umount mnt
           e2fsck -fy rootfs.img || true
+          e2fsck -fn rootfs.img
 
           cat << 'UPD' > zip_pkg/META-INF/com/google/android/update-binary
           #!/sbin/sh
           OUTFD=$2
           ZIPFILE=$3
           ui_print() { echo -e "ui_print $1\nui_print" >> /proc/self/fd/$OUTFD; }
-          ui_print "========================================="
-          ui_print " M21 Ubuntu 26.04.1 LTS v2 (Boot-Fixed)  "
-          ui_print "========================================="
+          ui_print "============================================"
+          ui_print " M21 Ubuntu 26.04.1 LTS v3 (Audit-Verified) "
+          ui_print "============================================"
           mount /data 2>/dev/null || true
           rm -f /data/rootfs.img /data/android-rootfs.img
           ui_print "- Extracting rootfs.img to /data/..."
           unzip -o "$ZIPFILE" rootfs.img -d /data/
           ui_print "- Creating Halium android-rootfs symlink..."
           ln -s /halium-system/var/lib/lxc/android/android-rootfs.img /data/android-rootfs.img || true
-          ui_print "- Expanding rootfs to 48G..."
+          ui_print "- Safe dynamic resize (keeping 200MB free on /data)..."
+          AVAIL=$(df /data | awk '/dev\/block\/.+/ {print $4}')
           e2fsck -fy /data/rootfs.img || true
-          resize2fs /data/rootfs.img 48G || true
+          if [ -n "$AVAIL" ] && [ "$AVAIL" -gt 1048576 ]; then
+            TARGET=$((AVAIL - 204800))
+            resize2fs /data/rootfs.img "${TARGET}K" || true
+          fi
           sync
           ui_print "- DONE! Reboot to System."
           exit 0
@@ -225,18 +285,20 @@ jobs:
           chmod +x zip_pkg/META-INF/com/google/android/update-binary
           mv rootfs.img zip_pkg/rootfs.img
           cd zip_pkg
-          zip -1 -r ../M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip META-INF rootfs.img
+          zip -1 -r ../M21-Ubuntu-26.04.1-LTS-v3-Sideload.zip META-INF rootfs.img
           cd ..
-          sha256sum M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip > M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip.sha256
-          ls -lh M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip
+          echo "=== AUDIT 6: ZIP CRC Integrity Check ==="
+          unzip -t M21-Ubuntu-26.04.1-LTS-v3-Sideload.zip
+          sha256sum M21-Ubuntu-26.04.1-LTS-v3-Sideload.zip > M21-Ubuntu-26.04.1-LTS-v3-Sideload.zip.sha256
+          ls -lh M21-Ubuntu-26.04.1-LTS-v3-Sideload.zip
 
-      - name: Publish Ready-to-Flash Sideload ZIP to GitHub Release
+      - name: Publish Verified v3 Sideload ZIP to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="m21-ubuntu2604-v2-$(date +%Y%m%d-%H%M)"
+          TAG="m21-ubuntu2604-v3-$(date +%Y%m%d-%H%M)"
           gh release create "$TAG" \
-            M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip \
-            M21-Ubuntu-26.04.1-LTS-v2-Sideload.zip.sha256 \
-            --title "M21 Ubuntu 26.04.1 LTS v2 (Boot-Fixed Sideload ZIP) - $TAG" \
-            --notes "Boot-fixed Ubuntu 26.04.1 LTS ARM64 with Halium android-rootfs symlink, 60Hz Exynos DECON fb-refresher, custom non-systemd /sbin/init, Yaru Dark UI, LXQt 2.x, 2.5GB LZ4 zRAM, and earlyoom. User: rudra / Pass: 1234."
+            M21-Ubuntu-26.04.1-LTS-v3-Sideload.zip \
+            M21-Ubuntu-26.04.1-LTS-v3-Sideload.zip.sha256 \
+            --title "M21 Ubuntu 26.04.1 LTS v3 (Audit-Verified Sideload ZIP) - $TAG" \
+            --notes "Audit-verified Ubuntu 26.04.1 LTS ARM64: SHA256-verified Canonical base, udevd touch fix, /vendor Wi-Fi firmware link, 60Hz Exynos DECON fb-refresher, custom non-systemd init, Yaru Dark UI, LXQt 2.x, Onboard, PipeWire, 2.5GB LZ4 zRAM, earlyoom, SSH hardened, e2fsck & unzip -t passed. User: rudra / Pass: 1234."
