@@ -143,7 +143,7 @@ index 20a52c044d..e77c9e7018 100644
  	.fb_pan_display	= decon_pan_display,
  	.fb_mmap	= decon_mmap,
  	.fb_release	= decon_release,
-@@ -3456,15 +3475,15 @@ static int decon_fb_alloc_memory(struct decon_device *decon, struct decon_win *w
+@@ -3467,17 +3486,17 @@ static int decon_fb_alloc_memory(struct decon_device *decon, struct decon_win *w
  	}
  #endif
  
@@ -155,6 +155,9 @@ index 20a52c044d..e77c9e7018 100644
  #if !defined(CONFIG_SUPPORT_LEGACY_ION)
 -	dma_buf_vunmap(buf, vaddr);
 +	//dma_buf_vunmap(buf, vaddr);
+ #else
+-	ion_unmap_kernel(decon->ion_client, handle);
++	//ion_unmap_kernel(decon->ion_client, handle);
  #endif
  
 -	fbi->screen_base = NULL;
