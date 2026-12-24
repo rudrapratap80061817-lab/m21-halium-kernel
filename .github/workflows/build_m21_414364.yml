@@ -46,6 +46,8 @@ jobs:
           cd kernel
           mkdir -p out
           cp ../m21_current.config out/.config
+          sed -i 's/!ext_adv && (/(/' net/bluetooth/hci_event.c
+          sed -i 's/struct firmware \*firm;/const struct firmware *firm; int err;/' drivers/misc/samsung/scsc_bt/scsc_bt_module.c
           ./scripts/config --file out/.config \
             -e ANDROID_BINDERFS -e BRIDGE -e BRIDGE_NETFILTER -e VETH -e OVERLAY_FS \
             -e SYSVIPC -e POSIX_MQUEUE -e NAMESPACES -e USER_NS -e CGROUPS \
