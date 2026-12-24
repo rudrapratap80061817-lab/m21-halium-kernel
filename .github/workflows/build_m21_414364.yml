@@ -57,6 +57,7 @@ jobs:
             -e TCP_CONG_BBR -e DEFAULT_BBR -e NET_SCH_FQ -e PREEMPT \
             -e WIREGUARD -e UCLAMP_TASK -e UCLAMP_TASK_GROUP \
             -e INPUT_UINPUT -e HID_GENERIC -e USB_HID -e BT_RFCOMM -e BT_BNEP -e BT_HIDP \
+            -e BT -e BT_BREDR -e BT_RFCOMM -e BT_RFCOMM_TTY -e BT_BNEP -e BT_HIDP -e BT_LE -e SCSC_BT -e SCSC_BT_BLUEZ -e CRYPTO_USER_API -e CRYPTO_USER_API_HASH -e CRYPTO_USER_API_SKCIPHER -e CRYPTO_CMAC -e CRYPTO_ECB -e USER_NS \
             -d KSU -d KSU_SUSFS -d CONFIG_KSU -d CGROUP_NET_PRIO -d ANDROID_PARANOID_NETWORK
           make O=out ARCH=arm64 CC="ccache clang-19" LD=ld.lld-19 AR=llvm-ar-19 NM=llvm-nm-19 OBJCOPY=llvm-objcopy-19 OBJDUMP=llvm-objdump-19 STRIP=llvm-strip-19 LLVM=1 LLVM_IAS=1 olddefconfig
       - name: Compile 4.14.364 Beast Kernel Image
